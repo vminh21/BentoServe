@@ -103,7 +103,7 @@ flowchart LR
 ### Giai đoạn 1: nạp dữ liệu
 
 1. **Đọc file** (`data/loader.py`). Mỗi file `.md` hoặc `.txt` là một `Document`. File `.jsonl` thì mỗi dòng là một document, bắt buộc có trường `text`, có thể có `id`, `source`, `metadata`. ID được tính bằng SHA-1 của `source` và nội dung, nên nạp lại cùng một file không tạo bản trùng.
-2. **Làm sạch** (`data/cleaner.py`). Chuẩn hoá Unicode về NFC. Bước này quan trọng với tiếng Việt, vì cùng một chữ "ệ" có thể được lưu ở hai dạng byte khác nhau, và embedding sẽ coi chúng là hai thứ khác nhau. Sau đó bỏ thẻ HTML, ảnh, cú pháp link, heading, gạch đầu dòng, dấu nhấn mạnh, và gom khoảng trắng thừa. Tên biến như `max_batch_size` được giữ nguyên.
+2. **Làm sạch** (`data/cleaner.py`). Chuẩn hoá Unicode về NFC. Bước này quan trọng với tiếng Việt, vì cùng một chữ "ệ" có thể được lưu ở hai dạng byte khác nhau, và embedding sẽ coi chúng là hai thứ khác nhau. Sau đó bỏ thẻ HTML, ảnh, cú pháp link, heading, gạch đầu dòng, dấu nhấn mạnh, và gom khoảng trắng thừa. Chỉ thẻ HTML thật bị bỏ; những chuỗi như `<think>` hay `<doc_id>` được giữ lại. Tên biến như `max_batch_size` cũng giữ nguyên.
 3. **Cắt đoạn** (`data/chunker.py`). Cắt theo số từ, mặc định 120 từ mỗi đoạn và chồng lấn 30 từ. Phần chồng lấn giúp một ý nằm ở ranh giới hai đoạn vẫn xuất hiện trọn vẹn ở ít nhất một đoạn. ID đoạn có dạng `<doc_id>:<vị trí>`.
 4. **Tạo embedding** (`ollama_client.py`). Gửi từng lô 32 đoạn tới `POST /api/embed`, rồi chuẩn hoá L2 từng vector.
 5. **Lưu** (`context/registry.py`). Thêm vào `ContextRegistry` và ghi ra thư mục `index/`.

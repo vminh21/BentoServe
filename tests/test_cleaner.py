@@ -26,3 +26,8 @@ def test_keeps_identifiers_with_underscores():
     assert clean_text("Dùng `max_batch_size` và *nghiêng* hoặc _nghiêng_") == (
         "Dùng max_batch_size và nghiêng hoặc nghiêng"
     )
+
+
+def test_html_tags_removed_but_placeholders_kept():
+    raw = '<div class="x">Bỏ <b>thẻ</b><br/><!-- note --></div> giữ `<think>` và <doc_id>:<vị trí>'
+    assert clean_text(raw) == "Bỏ thẻ giữ <think> và <doc_id>:<vị trí>"

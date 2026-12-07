@@ -10,7 +10,18 @@ import re
 import unicodedata
 
 _CODE_FENCE = re.compile(r"```.*?```", re.DOTALL)
-_HTML_TAG = re.compile(r"<[^>]+>")
+# Only real HTML tags are removed. Placeholders such as <think>, <doc_id> or
+# <endpoint> are part of the text and must survive.
+_HTML_TAGS = (
+    "a|abbr|article|aside|audio|b|blockquote|body|br|button|caption|center|cite|code|"
+    "col|colgroup|dd|del|details|div|dl|dt|em|figcaption|figure|font|footer|form|"
+    "h[1-6]|head|header|hr|html|i|iframe|img|input|ins|kbd|label|li|link|main|mark|"
+    "meta|nav|ol|option|p|picture|pre|q|s|section|select|small|source|span|strong|"
+    "sub|summary|sup|table|tbody|td|textarea|tfoot|th|thead|title|tr|u|ul|video"
+)
+_HTML_TAG = re.compile(
+    rf"<!--.*?-->|</?(?:{_HTML_TAGS})(?:\s[^<>]*)?/?>", re.IGNORECASE | re.DOTALL
+)
 _MD_IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
 _MD_LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")
 _MD_HEADING = re.compile(r"^[ \t]{0,3}#{1,6}[ \t]*", re.MULTILINE)
