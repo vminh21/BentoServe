@@ -71,3 +71,18 @@ def test_clear_namespace():
     assert reg.search(np.array([0.0, 1]))[0].chunk.id == "c1"
     reg.add([make_chunk(2)], np.array([[1.0, 0]]))
     assert reg.search(np.array([1.0, 0]))[0].chunk.id == "c2"
+
+
+def test_sources_and_remove_source():
+    reg = ContextRegistry()
+    a0 = Chunk(id="a:0", doc_id="a", text="x y", source="a.md", position=0, metadata={"title": "A"})
+    a1 = Chunk(id="a:1", doc_id="a", text="z", source="a.md", position=1, metadata={"title": "A"})
+    b0 = Chunk(id="b:0", doc_id="b", text="w", source="b.md", position=0)
+    reg.add([a0, a1, b0], np.eye(3))
+    listing = reg.sources()
+    assert [(s["source"], s["chunks"], s["words"]) for s in listing] == [("a.md", 2, 3), ("b.md", 1, 1)]
+    assert listing[0]["title"] == "A"
+    assert reg.remove_source("a.md") == 2
+    assert len(reg) == 1
+    assert reg.search(np.array([0, 0, 1.0]))[0].chunk.id == "b:0"
+    assert reg.remove_source("missing") == 0

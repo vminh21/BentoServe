@@ -57,3 +57,26 @@ def test_no_context_skips_llm():
     answer = pipe.ask("BentoML là gì?")
     assert answer.answer == NO_CONTEXT_ANSWER
     assert "messages" not in captured
+
+
+def test_ask_stream_events_and_timings():
+    pipe, _ = build()
+    pipe.stream_fn = lambda messages: iter(["Bento ", "là ", "gói [1]."])
+    pipe.ingest_texts([{"text": "Bento là gói triển khai.", "source": "b"}])
+    events = list(pipe.ask_stream("Bento là gì?"))
+    assert events[0]["type"] == "meta"
+    assert events[0]["template"] == "factoid"
+    assert events[0]["messages"][0]["role"] == "system"
+    assert "".join(e["text"] for e in events if e["type"] == "token") == "Bento là gói [1]."
+    done = events[-1]
+    assert done["type"] == "done" and not done["no_context"]
+    assert {"embed_ms", "search_ms", "generate_ms", "first_token_ms"} <= set(done["timings"])
+
+
+def test_ask_stream_without_context():
+    pipe, _ = build(min_score=0.99)
+    pipe.ingest_texts([{"text": "khác hẳn", "source": "x"}])
+    events = list(pipe.ask_stream("BentoML là gì?"))
+    assert events[0]["contexts"] == []
+    assert events[1]["text"] == NO_CONTEXT_ANSWER
+    assert events[-1]["no_context"] is True

@@ -7,8 +7,9 @@ Only two endpoints are used:
 
 from __future__ import annotations
 
+import json
 import re
-from typing import Any
+from typing import Any, Iterable, Iterator
 
 import httpx
 import numpy as np
@@ -78,3 +79,75 @@ class OllamaClient:
         data = self._post("/api/chat", payload)
         content = data.get("message", {}).get("content", "")
         return _THINK_BLOCK.sub("", content).strip()
+
+    def chat_stream(
+        self,
+        model: str,
+        messages: list[dict[str, str]],
+        temperature: float = 0.2,
+        max_tokens: int = 512,
+    ) -> Iterator[str]:
+        """Yield answer text as Ollama produces it."""
+        payload = {
+            "model": model,
+            "messages": messages,
+            "stream": True,
+            "think": False,
+            "options": {"temperature": temperature, "num_predict": max_tokens},
+        }
+        yield from strip_think(self._stream_pieces(payload))
+
+    def _stream_pieces(self, payload: dict[str, Any]) -> Iterator[str]:
+        try:
+            with self._http.stream("POST", "/api/chat", json=payload) as resp:
+                if resp.status_code != 200:
+                    resp.read()
+                    raise OllamaError(
+                        f"Ollama /api/chat returned {resp.status_code}: {resp.text}"
+                    )
+                for line in resp.iter_lines():
+                    if not line:
+                        continue
+                    data = json.loads(line)
+                    if data.get("error"):
+                        raise OllamaError(str(data["error"]))
+                    piece = data.get("message", {}).get("content", "")
+                    if piece:
+                        yield piece
+                    if data.get("done"):
+                        return
+        except httpx.HTTPError as exc:
+            raise OllamaError(f"Cannot reach Ollama at {self.host}: {exc}") from exc
+
+
+def strip_think(pieces: Iterable[str]) -> Iterator[str]:
+    """Drop a leading <think>...</think> block from a stream of text pieces.
+
+    qwen3 is asked not to think, but if it does anyway the reasoning should
+    not reach the user. Text is held back only while it is still ambiguous
+    whether the stream opens with "<think>".
+    """
+    state = "start"  # start | think | pass
+    pending = ""
+    for piece in pieces:
+        if state == "pass":
+            yield piece
+            continue
+        pending += piece
+        if state == "start":
+            head = pending.lstrip()
+            if not head or "<think>".startswith(head):
+                continue
+            if head.startswith("<think>"):
+                state = "think"
+            else:
+                state, pending = "pass", ""
+                yield head
+                continue
+        if state == "think" and "</think>" in pending:
+            rest = pending.split("</think>", 1)[1].lstrip()
+            state, pending = "pass", ""
+            if rest:
+                yield rest
+    if state == "start" and pending.strip():
+        yield pending.strip()

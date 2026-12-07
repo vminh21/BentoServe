@@ -9,7 +9,26 @@ Cả embedding lẫn sinh câu trả lời đều chạy local qua [Ollama](http
 | Embedding | `embeddinggemma` | 768 chiều, đa ngôn ngữ, tiếng Việt dùng được |
 | Sinh câu trả lời | `qwen3:1.7b` | Tắt chế độ thinking để trả lời nhanh |
 
-Không cần GPU, không cần API key, không cần tải model qua Hugging Face.
+Không cần GPU, không cần API key, không cần tải model qua Hugging Face. Có sẵn giao diện web ở `/ui` để hỏi đáp, nạp tài liệu và kiểm tra kết quả tìm kiếm.
+
+![Màn hình chính của BentoServe](docs/screenshots/home.jpg)
+
+## Bắt đầu nhanh
+
+Cần Python 3.10 trở lên và Ollama đang chạy.
+
+```bash
+ollama pull qwen3:1.7b && ollama pull embeddinggemma
+
+git clone https://github.com/vminh21/BentoServe.git && cd BentoServe
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+
+python scripts/ingest.py data/sample --reset   # dựng index từ 3 tài liệu mẫu
+bentoml serve service:RAGService               # mở http://localhost:3000/ui/
+```
+
+Các phần dưới giải thích từng bước kỹ hơn.
 
 ## Mục lục
 
@@ -19,22 +38,25 @@ Không cần GPU, không cần API key, không cần tải model qua Hugging Fac
 - [Cài đặt](#cài-đặt)
 - [Nạp dữ liệu](#nạp-dữ-liệu)
 - [Chạy service](#chạy-service)
+- [Giao diện web](#giao-diện-web)
 - [API](#api)
 - [Cấu hình](#cấu-hình)
 - [Mở rộng](#mở-rộng)
 - [Đóng gói và chạy bằng Docker](#đóng-gói-và-chạy-bằng-docker)
 - [Kiểm thử](#kiểm-thử)
+- [Xử lý sự cố](#xử-lý-sự-cố)
 - [Giới hạn hiện tại](#giới-hạn-hiện-tại)
 
 ## Kiến trúc
 
 ```
 BentoServe/
-├── service.py                 # BentoML service: các endpoint HTTP
+├── service.py                 # BentoML service: các endpoint HTTP, gắn giao diện ở /ui
 ├── bentoserve/
 │   ├── config.py              # đọc cấu hình từ biến môi trường
 │   ├── ollama_client.py       # gọi Ollama: /api/embed và /api/chat
 │   ├── rag.py                 # RAGPipeline: nối các bước lại với nhau
+│   ├── ui/                    # giao diện web: static/{index.html, app.css, app.js}
 │   ├── data/
 │   │   ├── loader.py          # đọc .md / .txt / .jsonl thành Document
 │   │   ├── cleaner.py         # chuẩn hoá Unicode, bỏ markdown, gom khoảng trắng
@@ -46,6 +68,7 @@ BentoServe/
 │       └── registry.py        # ContextRegistry: lưu vector, tìm kiếm, ghi ra đĩa
 ├── scripts/ingest.py          # dựng index offline từ một thư mục
 ├── data/sample/               # vài tài liệu mẫu để thử
+├── docs/screenshots/          # ảnh giao diện dùng trong README
 └── tests/                     # unit test, không cần Ollama
 ```
 
@@ -169,7 +192,17 @@ Registry dùng tìm kiếm vét cạn bằng numpy. Với vài chục nghìn đo
 
 ### RAG pipeline (`bentoserve/rag.py`)
 
-`RAGPipeline` nhận vào registry, template registry, một hàm `embed_fn(list[str]) -> np.ndarray` và một hàm `generate_fn(messages) -> str`. Có ba phương thức chính: `ingest`/`ingest_texts`, `retrieve` và `ask`. Pipeline không import BentoML hay Ollama, nên dùng được trong notebook hoặc script riêng:
+`RAGPipeline` nhận vào registry, template registry, một hàm `embed_fn(list[str]) -> np.ndarray`, một hàm `generate_fn(messages) -> str` và tuỳ chọn một hàm `stream_fn(messages) -> Iterator[str]` để stream. Các phương thức:
+
+| Phương thức | Việc làm |
+|---|---|
+| `ingest(documents)` / `ingest_texts(items)` | Làm sạch, cắt đoạn, embed rồi thêm vào registry |
+| `retrieve(question)` | Chỉ tìm đoạn liên quan |
+| `prepare(question)` | Chọn mẫu, embed câu hỏi, tìm đoạn, dựng prompt, ghi lại thời gian từng bước. `ask` và `ask_stream` đều dùng hàm này |
+| `ask(question)` | Trả về `Answer` gồm câu trả lời, mẫu, ngữ cảnh, prompt và thời gian |
+| `ask_stream(question)` | Phát sự kiện `meta`, nhiều `token`, rồi `done`. Không có `stream_fn` thì gọi `generate_fn` một lần |
+
+Pipeline không import BentoML hay Ollama, nên dùng được trong notebook hoặc script riêng:
 
 ```python
 from bentoserve.context import ContextRegistry
@@ -190,6 +223,12 @@ print(pipe.ask("Adaptive batching là gì?").answer)
 ### BentoML service (`service.py`)
 
 `RAGService` được khai báo bằng `@bentoml.service`, timeout 300 giây. Mỗi phương thức có `@bentoml.api` thành một endpoint `POST`. BentoML dựa vào type hint để kiểm tra dữ liệu vào, và tự sinh trang Swagger UI ở `http://localhost:3000`. Image runtime khai báo bằng `bentoml.images.Image(python_version="3.11").requirements_file("requirements.txt")`, nên không cần `bentofile.yaml`.
+
+Vài điểm đáng chú ý:
+
+- `ask_stream` là một generator, nên BentoML tự trả response dạng stream. Mỗi lần `yield` là một dòng JSON.
+- Giao diện web được gắn bằng `@bentoml.asgi_app(ui_app, path="/ui")`. `ui_app` là một app Starlette chỉ phục vụ file tĩnh.
+- Khi khởi động, service đọc `index/` bằng `ContextRegistry.load_or_create`. Thư mục này không tồn tại thì bắt đầu với kho rỗng.
 
 Lỗi được chuyển thành mã HTTP rõ ràng: tên template sai hoặc câu hỏi rỗng trả về 400 (`InvalidArgument`), không kết nối được Ollama trả về 503 (`ServiceUnavailable`). Endpoint `/ingest` có khoá ghi, nên hai request nạp dữ liệu đồng thời không làm hỏng file index.
 
@@ -256,11 +295,56 @@ Không có `--reset` thì tài liệu mới được cộng thêm vào index hi�
 bentoml serve service:RAGService
 ```
 
-Service lắng nghe ở `http://localhost:3000`. Mở trình duyệt vào địa chỉ đó để xem Swagger UI. Nếu chưa có `index/` thì service vẫn khởi động với kho rỗng, và bạn nạp dữ liệu qua `/ingest`.
+Service lắng nghe ở `http://localhost:3000`. Giao diện hỏi đáp ở `http://localhost:3000/ui/`, Swagger UI ở `http://localhost:3000/`. Nếu chưa có `index/` thì service vẫn khởi động với kho rỗng, và bạn nạp dữ liệu qua `/ingest`.
+
+## Giao diện web
+
+Khi service đang chạy, mở `http://localhost:3000/ui/`. Giao diện gồm ba file tĩnh trong `bentoserve/ui/static/` (`index.html`, `app.css`, `app.js`): không framework, không bước build, không tải gì từ CDN, nên chạy được khi máy không có mạng. Nó được gắn vào service bằng `@bentoml.asgi_app` qua `StaticFiles` của Starlette, chạy cùng port với API.
+
+**Màn hình chính.** Ô hỏi đặt ở giữa, bên dưới là một lưới thẻ: câu hỏi mẫu (mỗi câu gắn nhãn mẫu câu hỏi sẽ được chọn), số đoạn và số nguồn trong kho, trạng thái hai model, và sơ đồ sáu bước của pipeline.
+
+**Hỏi đáp.** Câu trả lời được stream từng token qua `/ask_stream`.
+
+![Câu trả lời với thẻ nguồn và popover trích dẫn](docs/screenshots/answer-citations.jpg)
+
+Mỗi câu trả lời có:
+
+- Một dải trạng thái hiện pipeline đang chạy tới đâu: mẫu câu hỏi đã chọn, thời gian embedding, số đoạn tìm thấy và điểm cao nhất, rồi bước soạn câu trả lời.
+- Một hàng thẻ nguồn phía trên câu trả lời, mỗi thẻ có tên file, đoạn trích và thanh điểm cosine.
+- Số trích dẫn `[n]` nằm ngay trong câu. Rê chuột lên thì hiện đoạn trích và tô sáng thẻ nguồn tương ứng; bấm vào thì mở toàn văn đoạn đó ở khung bên phải, các từ trùng với câu hỏi được tô màu. Số trích dẫn không khớp đoạn nào được hiện màu xám để dễ thấy model trích sai.
+- Các nút Chép, Thử lại và **Xem prompt**. Xem prompt mở khung chia nhỏ thời gian (embedding, tìm kiếm, chờ token đầu, sinh phần còn lại) và nguyên văn các message đã gửi cho LLM.
+
+Ô nhập có các tuỳ chọn mẫu câu hỏi, namespace, số đoạn, và công tắc **Chỉ tìm kiếm**: bật lên thì chỉ gọi `/retrieve` và hiện danh sách đoạn kèm điểm, không gọi LLM. Khi câu trả lời sai, nên bật chế độ này trước để xem đoạn đúng có được tìm thấy không.
+
+![Khung Xem prompt: thời gian từng bước và prompt gửi cho LLM](docs/screenshots/prompt-inspector.jpg)
+
+**Nguồn tài liệu.** Khung bên phải liệt kê các nguồn theo namespace, kèm số đoạn và số từ của từng nguồn. Ở đây có thể lọc theo tên, xoá một nguồn (có hộp xác nhận), chọn file hoặc dán văn bản để nạp. Ngoài ra có thể kéo thả file `.md`, `.txt`, `.jsonl` vào bất kỳ chỗ nào trên trang.
+
+![Khung quản lý nguồn tài liệu](docs/screenshots/sources.jpg)
+
+**Những thứ khác.**
+
+- Lịch sử hội thoại lưu trong `localStorage` của trình duyệt. Xoá một cuộc trò chuyện thì có nút hoàn tác.
+- Có giao diện sáng và tối, mặc định theo cài đặt hệ thống.
+- Có banner cảnh báo khi Ollama không chạy hoặc thiếu model.
+- Phím tắt: <kbd>⌘K</kbd>/<kbd>Ctrl K</kbd> mở cuộc trò chuyện mới, <kbd>/</kbd> nhảy vào ô hỏi, <kbd>Esc</kbd> dừng câu trả lời đang stream hoặc đóng khung bên phải.
+
+Swagger UI cho từng endpoint vẫn ở `http://localhost:3000/`.
 
 ## API
 
 Tất cả endpoint nhận `POST` với body JSON.
+
+| Endpoint | Việc làm | Gọi LLM |
+|---|---|---|
+| `/ask` | Hỏi đáp, trả về một lần | có |
+| `/ask_stream` | Hỏi đáp, stream từng token (NDJSON) | có |
+| `/retrieve` | Chỉ tìm đoạn liên quan | không |
+| `/ingest` | Nạp tài liệu: làm sạch, cắt đoạn, embed, lưu | không |
+| `/sources` | Liệt kê nguồn trong kho | không |
+| `/delete_source` | Xoá mọi đoạn của một nguồn | không |
+| `/templates` | Liệt kê mẫu câu hỏi | không |
+| `/stats` | Số đoạn, namespace, model, trạng thái Ollama | không |
 
 ### `/ask` — hỏi đáp
 
@@ -290,9 +374,13 @@ curl -X POST http://localhost:3000/ask \
       "score": 0.5658,
       "namespace": "default"
     }
-  ]
+  ],
+  "messages": [{"role": "system", "content": "..."}, {"role": "user", "content": "..."}],
+  "timings": {"template_ms": 0.1, "embed_ms": 68.2, "search_ms": 0.1, "generate_ms": 1210.4}
 }
 ```
+
+`messages` là nguyên văn prompt đã gửi cho LLM, `timings` là thời gian từng bước tính bằng mili giây.
 
 ### `/retrieve` — chỉ tìm ngữ cảnh, không gọi LLM
 
@@ -322,6 +410,34 @@ curl -X POST http://localhost:3000/ingest \
 {"documents": 1, "chunks": 1, "added": 1, "total_chunks": 7}
 ```
 
+### `/ask_stream` — hỏi đáp dạng stream
+
+Cùng tham số với `/ask`. Kết quả trả về là NDJSON, mỗi dòng một sự kiện:
+
+```
+{"type": "meta", "template": "factoid", "contexts": [...], "messages": [...], "timings": {"embed_ms": 68.2, "search_ms": 0.1, ...}}
+{"type": "token", "text": "Bento"}
+{"type": "token", "text": " là"}
+...
+{"type": "done", "timings": {..., "first_token_ms": 36.0, "generate_ms": 252.6}, "no_context": false}
+```
+
+Nếu có lỗi giữa chừng thì sự kiện cuối là `{"type": "error", "kind": "ollama" | "input", "message": "..."}`.
+
+```bash
+curl -N -X POST http://localhost:3000/ask_stream \
+  -H 'content-type: application/json' -d '{"question": "Bento là gì?"}'
+```
+
+### `/sources` và `/delete_source`
+
+`/sources` trả về danh sách nguồn trong kho, mỗi phần tử gồm `source`, `namespace`, `chunks`, `words`, `title`, `preview`. `/delete_source` nhận `source` và tuỳ chọn `namespace`, xoá mọi đoạn của nguồn đó rồi ghi index ra đĩa.
+
+```bash
+curl -X POST http://localhost:3000/delete_source \
+  -H 'content-type: application/json' -d '{"source": "data/sample/rag_notes.md"}'
+```
+
 ### `/templates` và `/stats`
 
 ```bash
@@ -329,7 +445,7 @@ curl -X POST http://localhost:3000/templates -H 'content-type: application/json'
 curl -X POST http://localhost:3000/stats -H 'content-type: application/json' -d '{}'
 ```
 
-`/stats` trả về số đoạn, số chiều vector, số đoạn theo từng namespace và tên hai model đang dùng.
+`/stats` trả về số đoạn, số chiều vector, số đoạn theo từng namespace, tên hai model đang dùng, và trường `ollama` cho biết Ollama có kết nối được không và hai model đã được pull chưa.
 
 ### Gọi bằng Python
 
@@ -425,17 +541,32 @@ Unit test dùng một hàm embedding giả (băm từ vào vector 64 chiều), n
 - `test_cleaner.py`: chuẩn hoá NFC, bỏ markdown, giữ nguyên tên biến có dấu gạch dưới
 - `test_chunker.py`: cửa sổ chồng lấn, ID ổn định, đọc thư mục có lẫn file không hỗ trợ
 - `test_templates.py`: tự chọn mẫu theo câu hỏi tiếng Việt và tiếng Anh, render prompt, đăng ký mẫu mới
-- `test_registry.py`: thứ tự cosine, ghi đè ID trùng (kể cả trùng trong cùng một lô), lọc namespace, `min_score`, lệch số chiều, lưu và đọc lại, xoá namespace
-- `test_rag.py`: chạy trọn luồng nạp rồi hỏi, nạp lại không nhân bản, không gọi LLM khi thiếu ngữ cảnh
+- `test_registry.py`: thứ tự cosine, ghi đè ID trùng (kể cả trùng trong cùng một lô), lọc namespace, `min_score`, lệch số chiều, lưu và đọc lại, xoá namespace, liệt kê và xoá nguồn
+- `test_rag.py`: chạy trọn luồng nạp rồi hỏi, nạp lại không nhân bản, không gọi LLM khi thiếu ngữ cảnh, thứ tự sự kiện và thời gian của `ask_stream`
+- `test_ollama_client.py`: lọc khối `<think>` khi stream, kể cả khi thẻ bị cắt giữa hai token
 
 Kiểm tra với Ollama thật: chạy `bentoml serve service:RAGService`, rồi gọi các lệnh `curl` ở phần [API](#api).
+
+## Xử lý sự cố
+
+| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+|---|---|---|
+| Banner đỏ "Ollama không chạy", API trả 503 | Ollama chưa chạy hoặc chạy ở địa chỉ khác | Chạy `ollama serve`, hoặc đặt `OLLAMA_HOST_URL` đúng địa chỉ |
+| Banner vàng "Thiếu model" | Chưa pull model | `ollama pull qwen3:1.7b`, `ollama pull embeddinggemma` |
+| Service không khởi động, báo index được build bằng model khác | Đã đổi `BENTOSERVE_EMBEDDING_MODEL` sau khi dựng index | `python scripts/ingest.py <thư mục> --reset` |
+| Câu nào cũng ra "Không tìm thấy thông tin liên quan" | Kho rỗng, hoặc `min_score` quá cao | Xem `/stats` để biết số đoạn, bật "Chỉ tìm kiếm" xem điểm, hạ `BENTOSERVE_MIN_SCORE` |
+| Trả lời sai dù tài liệu có nội dung | Đoạn đúng không được tìm thấy | Bật "Chỉ tìm kiếm" để kiểm tra; thử giảm `BENTOSERVE_CHUNK_SIZE` hoặc tăng số đoạn |
+| Trích dẫn hiện màu xám | Model trích số đoạn không tồn tại | Model 1.7B đôi khi trích sai; dùng model lớn hơn qua `BENTOSERVE_LLM_MODEL` |
+| `Address already in use` khi serve | Port 3000 đang bị chiếm | `bentoml serve service:RAGService --port 3001` |
+| Container báo không kết nối được Ollama | `localhost` trong container không phải máy host | Chạy với `-e OLLAMA_HOST_URL=http://host.docker.internal:11434` |
 
 ## Giới hạn hiện tại
 
 - Chọn mẫu câu hỏi bằng từ khoá. Câu hỏi diễn đạt lạ sẽ rơi về mẫu `default`.
 - Cắt đoạn theo số từ, chưa theo câu hay theo heading, nên đôi khi một đoạn bắt đầu giữa câu.
 - Tìm kiếm vét cạn trong bộ nhớ, toàn bộ index được nạp vào RAM.
-- Chưa có xoá tài liệu qua API. Hiện chỉ xoá được bằng `ContextRegistry.clear(namespace)` trong code, hoặc dựng lại bằng `--reset`.
+- Xoá được theo nguồn (`/delete_source`) nhưng chưa sửa được nội dung một nguồn tại chỗ. Muốn cập nhật một file thì xoá rồi nạp lại.
+- Lịch sử hội thoại chỉ nằm trong trình duyệt, chưa lưu phía server và mỗi câu hỏi được trả lời độc lập, không dựa vào các câu trước.
 - `qwen3:1.7b` nhỏ, có lúc trích số đoạn chưa đúng chỗ hoặc trả lời dài hơn yêu cầu. Đổi sang model lớn hơn qua `BENTOSERVE_LLM_MODEL` nếu máy đủ RAM.
 
 ## Giấy phép

@@ -158,12 +158,46 @@ class ContextRegistry:
                 self._matrix = None
                 return removed
             keep = [i for i, ns in enumerate(self._namespaces) if ns != namespace]
-            removed = len(self._chunks) - len(keep)
+            return self._keep_rows(keep)
+
+    def sources(self) -> list[dict[str, Any]]:
+        """One entry per (source, namespace) with its chunk count."""
+        with self._lock:
+            grouped: dict[tuple[str, str], dict[str, Any]] = {}
+            for chunk, ns in zip(self._chunks, self._namespaces):
+                key = (chunk.source, ns)
+                entry = grouped.get(key)
+                if entry is None:
+                    entry = grouped[key] = {
+                        "source": chunk.source,
+                        "namespace": ns,
+                        "chunks": 0,
+                        "words": 0,
+                        "title": chunk.metadata.get("title") or chunk.source,
+                        "preview": chunk.text[:160],
+                    }
+                entry["chunks"] += 1
+                entry["words"] += len(chunk.text.split())
+            return sorted(grouped.values(), key=lambda e: (e["namespace"], e["source"]))
+
+    def remove_source(self, source: str, namespace: str | None = None) -> int:
+        """Delete every chunk of a source (optionally only in one namespace)."""
+        with self._lock:
+            keep = [
+                i
+                for i, (c, ns) in enumerate(zip(self._chunks, self._namespaces))
+                if not (c.source == source and (namespace is None or ns == namespace))
+            ]
+            return self._keep_rows(keep)
+
+    def _keep_rows(self, keep: list[int]) -> int:
+        removed = len(self._chunks) - len(keep)
+        if removed:
             self._chunks = [self._chunks[i] for i in keep]
             self._namespaces = [self._namespaces[i] for i in keep]
             self._matrix = self._matrix[keep] if self._matrix is not None and keep else None
             self._index = {c.id: i for i, c in enumerate(self._chunks)}
-            return removed
+        return removed
 
     def save(self, index_dir: str | Path) -> None:
         index_dir = Path(index_dir)

@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BentoServe</title>
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='2' y='2' width='28' height='28' rx='8' fill='%23E5533C'/%3E%3Crect x='7' y='7' width='8' height='18' rx='3' fill='white'/%3E%3Crect x='17' y='7' width='8' height='8' rx='3' fill='white' opacity='.85'/%3E%3Crect x='17' y='17' width='8' height='8' rx='3' fill='white' opacity='.6'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="app.css">
+<script>
+  // Apply the saved theme before first paint to avoid a flash.
+  (function () {
+    var t = localStorage.getItem("bentoserve.theme");
+    if (t) document.documentElement.dataset.theme = t;
+  })();
+</script>
+</head>
+<body>
+<div class="app" id="app">
+
+  <!-- ───────────── Sidebar ───────────── -->
+  <aside class="sidebar" id="sidebar" aria-label="Điều hướng">
+    <div class="brand">
+      <span class="logo" aria-hidden="true"></span>
+      <span class="brand-name">BentoServe</span>
+    </div>
+
+    <button class="new-chat" id="new-chat">
+      <span class="ico" data-icon="plus"></span>
+      <span>Cuộc trò chuyện mới</span>
+      <kbd class="kbd-hint" data-mod>K</kbd>
+    </button>
+
+    <nav class="threads-wrap">
+      <div class="side-label">Gần đây</div>
+      <ul class="threads" id="threads"></ul>
+      <p class="threads-empty" id="threads-empty">Chưa có cuộc trò chuyện nào.</p>
+    </nav>
+
+    <div class="side-foot">
+      <button class="side-btn" id="open-sources">
+        <span class="ico" data-icon="library"></span>
+        <span>Nguồn tài liệu</span>
+        <span class="count" id="side-source-count">0</span>
+      </button>
+      <button class="side-btn" id="theme-toggle" aria-label="Đổi giao diện sáng/tối">
+        <span class="ico" data-icon="moon"></span>
+        <span id="theme-label">Giao diện tối</span>
+      </button>
+      <div class="health" id="health" title="Trạng thái Ollama">
+        <span class="pulse"></span>
+        <span class="health-text" id="health-text">Đang kiểm tra Ollama…</span>
+      </div>
+    </div>
+  </aside>
+  <div class="scrim" id="scrim"></div>
+
+  <!-- ───────────── Main ───────────── -->
+  <main class="main">
+    <header class="topbar">
+      <button class="icon-btn only-mobile" id="menu-btn" aria-label="Mở menu"><span class="ico" data-icon="menu"></span></button>
+      <div class="topbar-title" id="topbar-title"></div>
+      <div class="topbar-actions">
+        <button class="pill-btn" id="topbar-sources">
+          <span class="ico" data-icon="library"></span>
+          <span id="topbar-source-label">Nguồn</span>
+        </button>
+      </div>
+    </header>
+
+    <div class="scroller" id="scroller">
+      <!-- Home -->
+      <section class="home" id="home">
+        <div class="hero">
+          <div class="hero-mark" aria-hidden="true">
+            <i></i><i></i><i></i>
+          </div>
+          <h1>Hỏi tài liệu của bạn.<br><span>Nhận câu trả lời có dẫn nguồn.</span></h1>
+          <p class="hero-sub">Chạy hoàn toàn trên máy với <b id="hero-llm">qwen3:1.7b</b> và <b id="hero-emb">embeddinggemma</b> qua Ollama. Không có dữ liệu nào rời khỏi máy.</p>
+          <div class="composer-slot" id="home-slot"></div>
+        </div>
+
+        <div class="bento" id="bento">
+          <article class="tile tile-try">
+            <header><span class="ico" data-icon="sparkles"></span>Thử hỏi</header>
+            <div class="try-list" id="try-list"></div>
+          </article>
+
+          <article class="tile tile-store" id="tile-store">
+            <header><span class="ico" data-icon="database"></span>Kho ngữ cảnh</header>
+            <div class="store-body" id="store-body">
+              <div class="skeleton" style="height:56px;width:60%"></div>
+              <div class="skeleton" style="height:14px;width:80%;margin-top:10px"></div>
+            </div>
+            <button class="tile-link" data-open-sources>Quản lý nguồn <span class="ico" data-icon="arrow-right"></span></button>
+          </article>
+
+          <article class="tile tile-models">
+            <header><span class="ico" data-icon="cpu"></span>Mô hình</header>
+            <div class="model-row">
+              <span class="dot" id="dot-llm"></span>
+              <div><b id="m-llm">qwen3:1.7b</b><small>Sinh câu trả lời</small></div>
+            </div>
+            <div class="model-row">
+              <span class="dot" id="dot-emb"></span>
+              <div><b id="m-emb">embeddinggemma</b><small>Embedding <span id="m-dim"></span></small></div>
+            </div>
+            <div class="model-foot" id="model-foot">Ollama local</div>
+          </article>
+
+          <article class="tile tile-pipeline">
+            <header><span class="ico" data-icon="workflow"></span>Cách một câu hỏi được trả lời</header>
+            <ol class="flow" id="flow">
+              <li><span class="ico" data-icon="file-text"></span><b>Tài liệu</b><small>.md · .txt · .jsonl</small></li>
+              <li><span class="ico" data-icon="scissors"></span><b>Làm sạch & cắt đoạn</b><small>NFC · 120 từ · chồng 30</small></li>
+              <li><span class="ico" data-icon="binary"></span><b>Embedding</b><small>vector 768 chiều</small></li>
+              <li><span class="ico" data-icon="search"></span><b>Tìm ngữ cảnh</b><small>cosine · top-k</small></li>
+              <li><span class="ico" data-icon="layout-template"></span><b>Mẫu câu hỏi</b><small>tự chọn theo ý định</small></li>
+              <li><span class="ico" data-icon="message"></span><b>LLM trả lời</b><small>kèm trích dẫn [n]</small></li>
+            </ol>
+          </article>
+
+          <article class="tile tile-drop" id="tile-drop">
+            <span class="drop-art" aria-hidden="true"><span class="ico" data-icon="upload"></span></span>
+            <div>
+              <b>Thả file vào bất kỳ đâu</b>
+              <small>để nạp vào kho ngữ cảnh. Hỗ trợ .md, .txt, .jsonl</small>
+            </div>
+            <button class="btn ghost sm" id="tile-pick">Chọn file</button>
+          </article>
+        </div>
+
+        <footer class="home-foot">
+          <span><kbd data-mod>K</kbd> cuộc trò chuyện mới</span>
+          <span><kbd>/</kbd> gõ câu hỏi</span>
+          <span><kbd>Esc</kbd> dừng / đóng</span>
+          <a href="/" target="_blank" rel="noopener">API docs</a>
+        </footer>
+      </section>
+
+      <!-- Conversation -->
+      <section class="thread" id="thread" hidden></section>
+    </div>
+
+    <div class="dock" id="dock" hidden>
+      <div class="banner" id="banner" hidden></div>
+      <div class="composer-slot" id="dock-slot"></div>
+      <p class="dock-note">Câu trả lời chỉ dựa trên tài liệu đã nạp. Model nhỏ có thể trích sai, hãy kiểm tra nguồn.</p>
+    </div>
+  </main>
+
+  <!-- ───────────── Drawer ───────────── -->
+  <aside class="drawer" id="drawer" aria-hidden="true">
+    <header class="drawer-head">
+      <div class="drawer-title" id="drawer-title"></div>
+      <button class="icon-btn" id="drawer-close" aria-label="Đóng"><span class="ico" data-icon="x"></span></button>
+    </header>
+    <div class="drawer-body" id="drawer-body"></div>
+  </aside>
+</div>
+
+<!-- Composer (moved between home and dock) -->
+<template id="composer-tpl">
+  <form class="composer" id="composer" autocomplete="off">
+    <textarea id="q" rows="1" placeholder="Hỏi bất cứ điều gì về tài liệu đã nạp…" aria-label="Câu hỏi"></textarea>
+    <div class="composer-bar">
+      <button type="button" class="icon-btn" id="attach" title="Nạp file vào kho" aria-label="Nạp file"><span class="ico" data-icon="paperclip"></span></button>
+      <label class="chip-select" title="Mẫu câu hỏi">
+        <span class="ico" data-icon="layout-template"></span>
+        <select id="opt-template"><option value="auto">Tự chọn mẫu</option></select>
+      </label>
+      <label class="chip-select" title="Giới hạn trong namespace">
+        <span class="ico" data-icon="folder"></span>
+        <select id="opt-ns"><option value="">Mọi namespace</option></select>
+      </label>
+      <label class="chip-select" title="Số đoạn ngữ cảnh">
+        <span class="ico" data-icon="layers"></span>
+        <select id="opt-topk">
+          <option value="2">2 đoạn</option><option value="3">3 đoạn</option>
+          <option value="4" selected>4 đoạn</option><option value="6">6 đoạn</option><option value="8">8 đoạn</option>
+        </select>
+      </label>
+      <label class="switch" title="Chỉ tìm đoạn liên quan, không gọi LLM">
+        <input type="checkbox" id="opt-search-only">
+        <span class="track"><span class="thumb"></span></span>
+        <span>Chỉ tìm kiếm</span>
+      </label>
+      <span class="spacer"></span>
+      <button type="submit" class="send" id="send" aria-label="Gửi" disabled>
+        <span class="ico" data-icon="arrow-up"></span>
+      </button>
+    </div>
+  </form>
+</template>
+
+<input type="file" id="file-input" multiple accept=".md,.txt,.jsonl,text/plain,text/markdown" hidden>
+
+<div class="drop-overlay" id="drop-overlay" aria-hidden="true">
+  <div class="drop-card">
+    <span class="drop-art big"><span class="ico" data-icon="upload"></span></span>
+    <h2>Thả để nạp vào kho ngữ cảnh</h2>
+    <p>Namespace: <b id="drop-ns">default</b> · .md, .txt, .jsonl</p>
+  </div>
+</div>
+
+<div class="popover" id="popover" role="tooltip" hidden></div>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<div class="modal" id="modal" hidden>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <h3 id="modal-title"></h3>
+    <p id="modal-text"></p>
+    <div class="modal-actions">
+      <button class="btn ghost" id="modal-cancel">Huỷ</button>
+      <button class="btn danger" id="modal-ok">Xoá</button>
+    </div>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
